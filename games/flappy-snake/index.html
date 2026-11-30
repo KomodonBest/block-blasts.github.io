@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flappy Snake</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100vw !important; height: 100vh !important; outline: none; }
+  #status { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+            color: #ccc; font: 16px sans-serif; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+<div id="status">Loading Flappy Snake...</div>
+<script>
+var Module = {
+  canvas: document.getElementById('canvas'),
+  noInitialRun: true,
+  locateFile: function (path) { return path + '?v=1795704640'; },
+  preRun: [function () {
+    var FS = Module.FS;
+    FS.mkdir('/game'); FS.mkdir('/game/data');
+    ["assets.bin", "fonts.bin", "music.bin", "scenes.bin", "scripts.bin", "shaders.bin", "sounds.bin", "project.bin"].forEach(function (f) { FS.createPreloadedFile('/game/data', f, 'data/' + f + '?v=1795704640', true, false); });
+    // Saves (high scores, settings, controls) live in the browser's IndexedDB
+    FS.mkdir('/libsdl'); FS.mount(Module.IDBFS || FS.filesystems.IDBFS, {}, '/libsdl');
+    Module.addRunDependency('saves');
+    FS.syncfs(true, function () { Module.removeRunDependency('saves'); });
+  }],
+  onRuntimeInitialized: function () {
+    // Browsers only allow sound after a click or key press: start the game on the first one
+    var s = document.getElementById('status');
+    s.textContent = 'Click or press a key to play'; s.style.pointerEvents = 'auto'; s.style.cursor = 'pointer';
+    var start = function () {
+      window.removeEventListener('keydown', start); s.remove();
+      document.getElementById('canvas').focus(); Module.callMain([]);
+    };
+    s.addEventListener('click', start); window.addEventListener('keydown', start);
+  },
+  print: function (t) { console.log(t); }, printErr: function (t) { console.warn(t); }
+};
+</script>
+<script src="LunchBag.js?v=1795704640"></script>
+</body>
+</html>
