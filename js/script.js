@@ -1,5 +1,6 @@
 "use strict";
 var is_fullscreen = false;
+var fullscreen_scroll_y = 0;   // where the page was before fullscreen, restored afterwards
 // Fullscreen for the game player. Uses the browser's Fullscreen API where it exists (computers, Android, iPad)
 // and falls back to stretching the player over the page where it doesn't (iPhone, in-app browsers).
 (function () {
@@ -14,6 +15,8 @@ var is_fullscreen = false;
 	function on_change() {
 		var el = fullscreen_element();
 		if (!el && is_fullscreen && !document.body.classList.contains('fs-lock')) is_fullscreen = false;   // left with Esc / back gesture
+		if (!el && !is_fullscreen) restore_page_scroll();
+		notify_game_fullscreen();
 	}
 	document.addEventListener('fullscreenchange', on_change);
 	document.addEventListener('webkitfullscreenchange', on_change);
@@ -69,10 +72,13 @@ function open_fullscreen() {
 			let exit = document.exitFullscreen || document.webkitExitFullscreen || document.mozCancelFullScreen || document.msExitFullscreen;
 			if (exit) exit.call(document);
 		}
+		restore_page_scroll();
+		notify_game_fullscreen();
 		return;
 	}
 	// Enter fullscreen
 	is_fullscreen = true;
+	fullscreen_scroll_y = window.scrollY;
 	let request = player.requestFullscreen || player.webkitRequestFullscreen || player.mozRequestFullScreen || player.msRequestFullscreen;
 	let fallback = function () {
 		player.classList.add('fs-fallback');
@@ -87,7 +93,71 @@ function open_fullscreen() {
 	} else {
 		fallback();
 	}
+	notify_game_fullscreen();
+	focus_game();   // keys should go to the game, not to the Fullscreen button that was just pressed
 }
+// Games hosted on this site run in a same-origin frame, so the site can help them:
+// - their own fullscreen buttons use the site's fullscreen above, which hides the site's bars on every
+//   device (the browser can't fullscreen a frame on iPhone, and elsewhere it often fills only the frame);
+// - Space, arrows and paging keys pressed in the game don't scroll the page around it.
+// Games loaded from other sites can't be touched this way and are left as they are.
+var GAME_SCROLL_KEYS = { ' ': 1, 'Spacebar': 1, 'ArrowUp': 1, 'ArrowDown': 1, 'ArrowLeft': 1, 'ArrowRight': 1, 'PageUp': 1, 'PageDown': 1, 'Home': 1, 'End': 1 };
+function game_frame_window() {
+	let frame = document.getElementById('game-area');
+	try { return frame && frame.contentWindow && frame.contentWindow.document && frame.contentWindow; } catch (e) { return null; }
+}
+function restore_page_scroll() {
+	// browsers sometimes jump the page when fullscreen ends; put it back where it was
+	[60, 250].forEach(function (ms) { setTimeout(function () { if (!is_fullscreen) window.scrollTo(0, fullscreen_scroll_y); }, ms); });
+}
+function focus_game() {
+	setTimeout(function () {
+		let frame = document.getElementById('game-area'), win = game_frame_window();
+		if (!frame) return;
+		try { frame.focus({ preventScroll: true }); } catch (e) { frame.focus(); }
+		if (win) try { win.focus(); } catch (e) {}
+	}, 60);
+}
+function notify_game_fullscreen() {
+	setTimeout(function () {
+		let win = game_frame_window();
+		if (!win) return;
+		['fullscreenchange', 'webkitfullscreenchange'].forEach(function (type) { win.document.dispatchEvent(new win.Event(type)); });
+		win.dispatchEvent(new win.Event('resize'));
+	}, 60);
+}
+function bridge_game_frame() {
+	let frame = document.getElementById('game-area');
+	if (!frame) return;
+	let hook = function () {
+		let win = game_frame_window();
+		if (!win || win.__siteBridge) return;
+		win.__siteBridge = true;
+		let doc = win.document, EP = win.Element.prototype, DP = win.Document.prototype;
+		let active = function () { return is_fullscreen || !!fullscreen_element(); };
+		let request = function () { if (!active()) open_fullscreen(); return win.Promise.resolve(); };
+		let exit = function () { if (active()) open_fullscreen(); return win.Promise.resolve(); };
+		['requestFullscreen', 'webkitRequestFullscreen', 'webkitRequestFullScreen', 'mozRequestFullScreen', 'msRequestFullscreen'].forEach(function (k) { EP[k] = request; });
+		['exitFullscreen', 'webkitExitFullscreen', 'webkitCancelFullScreen', 'mozCancelFullScreen', 'msExitFullscreen'].forEach(function (k) { DP[k] = exit; });
+		['fullscreenElement', 'webkitFullscreenElement', 'webkitCurrentFullScreenElement', 'mozFullScreenElement', 'msFullscreenElement'].forEach(function (k) {
+			try { Object.defineProperty(DP, k, { configurable: true, get: function () { return active() ? doc.documentElement : null; } }); } catch (e) {}
+		});
+		['fullscreenEnabled', 'webkitFullscreenEnabled'].forEach(function (k) {
+			try { Object.defineProperty(DP, k, { configurable: true, get: function () { return true; } }); } catch (e) {}
+		});
+		if (doc.documentElement) doc.documentElement.style.overscrollBehavior = 'contain';   // wheel/touch scrolling stops at the game
+		win.addEventListener('keydown', function (e) {
+			if (!GAME_SCROLL_KEYS[e.key] || e.defaultPrevented) return;
+			let t = e.target, tag = t && t.tagName;
+			if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON' || (t && t.isContentEditable)) return;
+			e.preventDefault();
+		});
+	};
+	frame.addEventListener('load', hook);
+	hook();   // already loaded (or still about:blank, which the load listener covers)
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bridge_game_frame);
+else bridge_game_frame();
 function is_mobile_device(){
 	if (navigator.userAgent.match(/Android/i)
 	|| navigator.userAgent.match(/webOS/i)
